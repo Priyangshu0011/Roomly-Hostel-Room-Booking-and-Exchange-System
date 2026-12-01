@@ -6,6 +6,7 @@ from django.http import JsonResponse
 from django.views.decorators.http import require_GET, require_http_methods, require_POST
 
 from accounts.models import StudentProfile
+from rooms.access import rooms_visible_to_student
 from rooms.models import Room
 from .models import ExchangeProposal, ExchangeRequest, TransferRecord
 from .services import (
@@ -42,6 +43,7 @@ def validation_error_response(error):
 def serialize_request(exchange_request):
     return {
         'id': exchange_request.pk,
+        'request_type': exchange_request.request_type,
         'status': exchange_request.status,
         'from_room_id': exchange_request.from_room_id,
         'preferred_room_ids': list(
@@ -66,6 +68,7 @@ def serialize_proposal(proposal):
                 'from_room_id': participant.from_room_id,
                 'to_room_id': participant.to_room_id,
                 'response': participant.response,
+                'decline_remarks': participant.decline_remarks,
             }
             for participant in proposal.participants.select_related('student__user').all()
         ],
@@ -87,6 +90,7 @@ def exchange_requests_api(request):
         return error_response
     preferred_room_ids = payload.get('preferred_room_ids')
     reason = payload.get('reason', '')
+    request_type = payload.get('request_type', ExchangeRequest.RequestType.EXCHANGE)
     if not isinstance(preferred_room_ids, list) or not all(
         isinstance(room_id, int) and not isinstance(room_id, bool)
         for room_id in preferred_room_ids
@@ -99,7 +103,12 @@ def exchange_requests_api(request):
         return JsonResponse({'error': 'preferred_room_ids cannot contain duplicates.'}, status=400)
     if not isinstance(reason, str) or len(reason) > 500:
         return JsonResponse({'error': 'reason must be a string of at most 500 characters.'}, status=400)
-    rooms = list(Room.objects.filter(pk__in=preferred_room_ids).select_related('block'))
+    if request_type not in ExchangeRequest.RequestType.values:
+        return JsonResponse({'error': 'request_type must be EXCHANGE or TRANSFER.'}, status=400)
+    rooms = list(rooms_visible_to_student(
+        Room.objects.filter(pk__in=preferred_room_ids).select_related('block'),
+        profile,
+    ))
     if len(rooms) != len(set(preferred_room_ids)):
         return JsonResponse({'error': 'One or more preferred rooms do not exist.'}, status=400)
     try:
@@ -108,6 +117,7 @@ def exchange_requests_api(request):
             rooms,
             reason,
             request.user,
+            request_type=request_type,
         )
     except ValidationError as error:
         return validation_error_response(error)
@@ -133,6 +143,9 @@ def proposal_respond_api(request, proposal_id):
     decision = payload.get('decision')
     if decision not in ('accept', 'decline'):
         return JsonResponse({'error': 'decision must be "accept" or "decline".'}, status=400)
+    remarks = payload.get('remarks', '')
+    if not isinstance(remarks, str) or len(remarks) > 1000:
+        return JsonResponse({'error': 'remarks must be a string of at most 1000 characters.'}, status=400)
     profile, _ = StudentProfile.objects.get_or_create(user=request.user)
     try:
         proposal = respond_to_proposal(
@@ -140,6 +153,7 @@ def proposal_respond_api(request, proposal_id):
             profile.pk,
             decision == 'accept',
             request.user,
+            remarks,
         )
     except ExchangeProposal.DoesNotExist:
         return JsonResponse({'error': 'Proposal not found.'}, status=404)

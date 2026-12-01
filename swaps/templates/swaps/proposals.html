@@ -21,17 +21,36 @@
                             <td>{% if participant.student.user_id == user.id %}You{% else %}{{ participant.student.user.get_full_name|default:participant.student.user.username }}{% endif %}</td>
                             <td>{{ participant.from_room.block.name }} · {{ participant.from_room.room_number }}</td>
                             <td>{{ participant.to_room.block.name }} · {{ participant.to_room.room_number }}</td>
-                            <td>{{ participant.get_response_display }}</td>
+                            <td>
+                                {{ participant.get_response_display }}
+                                {% if participant.responded_at %}<br><span class="muted">{{ participant.responded_at|date:"M j, Y, g:i a" }}</span>{% endif %}
+                                {% if participant.response == 'DECLINED' and participant.decline_remarks %}<br><span>{{ participant.decline_remarks }}</span>{% endif %}
+                            </td>
                         </tr>
                     {% endfor %}
                 </tbody>
             </table>
         </div>
+        {% if proposal.approval %}
+            <section class="subsection">
+                    <h3>Warden decision</h3>
+                    <p><strong>{{ proposal.approval.get_decision_display }}</strong> · {{ proposal.approval.approver.get_full_name|default:proposal.approval.approver.username }} · {{ proposal.approval.decided_at|date:"M j, Y, g:i a" }}</p>
+                    <p>{{ proposal.approval.remarks }}</p>
+            </section>
+        {% endif %}
         {% for participant in proposal.participants.all %}
             {% if participant.student.user_id == user.id and participant.response == 'PENDING' and proposal.status == 'AWAITING_ACCEPTANCE' %}
                 <div class="button-row subsection">
                     <form method="post" action="{% url 'swaps:respond' proposal.id %}">{% csrf_token %}<input type="hidden" name="decision" value="accept"><button class="button" type="submit">Accept this proposal</button></form>
-                    <form method="post" action="{% url 'swaps:respond' proposal.id %}">{% csrf_token %}<input type="hidden" name="decision" value="decline"><button class="button button-danger" type="submit">Decline</button></form>
+                        <form method="post" action="{% url 'swaps:respond' proposal.id %}" class="form-stack">
+                            {% csrf_token %}
+                            <input type="hidden" name="decision" value="decline">
+                            <div class="form-field">
+                                <label for="decline-remarks-{{ proposal.id }}">Why are you declining? (optional)</label>
+                                <textarea class="field-control" id="decline-remarks-{{ proposal.id }}" name="remarks" rows="2" maxlength="1000"></textarea>
+                            </div>
+                            <button class="button button-danger" type="submit">Decline</button>
+                        </form>
                 </div>
             {% endif %}
         {% endfor %}

@@ -11,6 +11,7 @@ from swaps.models import (
     ExchangeRequest,
     PolicyRule,
     ProposalParticipant,
+    TransferRequestReview,
     TransferRecord,
 )
 from swaps.permissions import (
@@ -55,6 +56,7 @@ class Command(BaseCommand):
         }
 
         warden_permissions = list(custom_permission(ExchangeProposal, 'review_exchangeproposal'))
+        warden_permissions += list(custom_permission(ExchangeRequest, 'review_roomtransferrequest'))
         groups[WARDEN_GROUP].permissions.set(warden_permissions)
         groups[CHIEF_WARDEN_GROUP].permissions.set(warden_permissions)
 
@@ -70,13 +72,18 @@ class Command(BaseCommand):
             + model_permissions(ExchangeProposal, ('view',))
             + model_permissions(ProposalParticipant, ('view',))
             + model_permissions(Approval, ('view',))
+            + model_permissions(TransferRequestReview, ('view',))
             + model_permissions(TransferRecord, ('view',))
             + model_permissions(AuditEntry, ('view',))
             + list(custom_permission(AuditEntry, 'view_exchangeanalytics'))
         )
         groups[HOSTEL_ADMIN_GROUP].permissions.set(administrator_permissions)
 
-        dean_permissions = list(custom_permission(AuditEntry, 'view_exchangeanalytics'))
+        dean_permissions = (
+            list(custom_permission(AuditEntry, 'view_exchangeanalytics'))
+            + list(custom_permission(ExchangeRequest, 'review_roomtransferrequest'))
+            + model_permissions(TransferRequestReview, ('view',))
+        )
         groups[DEAN_GROUP].permissions.set(dean_permissions)
 
         for group_name in groups:

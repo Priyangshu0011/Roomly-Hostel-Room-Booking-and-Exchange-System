@@ -68,6 +68,95 @@ class RoomDirectoryTests(TestCase):
         self.assertNotContains(response, 'resident@example.com')
         self.assertNotContains(response, 'Private Resident')
 
+    def test_student_directory_and_room_details_hide_other_gender_blocks(self):
+        male_block = HostelBlock.objects.create(
+            name='Male-only North',
+            gender_restriction=HostelBlock.GenderRestriction.MALE,
+        )
+        female_block = HostelBlock.objects.create(
+            name='Female-only South',
+            gender_restriction=HostelBlock.GenderRestriction.FEMALE,
+        )
+        male_room = Room.objects.create(
+            block=male_block,
+            room_number='201',
+            capacity=2,
+            is_verified=True,
+        )
+        female_room = Room.objects.create(
+            block=female_block,
+            room_number='301',
+            capacity=2,
+            is_verified=True,
+        )
+        male_student = User.objects.create_user(username='male_room_browser')
+        StudentProfile.objects.create(
+            user=male_student,
+            current_room=self.available_room,
+            gender=StudentProfile.Gender.MALE,
+        )
+        female_student = User.objects.create_user(username='female_room_browser')
+        StudentProfile.objects.create(
+            user=female_student,
+            current_room=self.available_room,
+            gender=StudentProfile.Gender.FEMALE,
+        )
+
+        self.client.force_login(male_student)
+        male_directory = self.client.get(reverse('rooms:room_list'))
+        self.assertEqual(
+            set(male_directory.context['rooms'].values_list('pk', flat=True)),
+            {self.available_room.pk, self.full_room.pk, male_room.pk},
+        )
+        self.assertNotContains(male_directory, 'Female-only South')
+        self.assertEqual(
+            self.client.get(
+                reverse('rooms:room_detail', kwargs={'room_id': female_room.pk}),
+            ).status_code,
+            404,
+        )
+
+        self.client.force_login(female_student)
+        female_directory = self.client.get(reverse('rooms:room_list'))
+        self.assertEqual(
+            set(female_directory.context['rooms'].values_list('pk', flat=True)),
+            {self.available_room.pk, self.full_room.pk, female_room.pk},
+        )
+        self.assertNotContains(female_directory, 'Male-only North')
+        self.assertEqual(
+            self.client.get(
+                reverse('rooms:room_detail', kwargs={'room_id': male_room.pk}),
+            ).status_code,
+            404,
+        )
+
+    def test_unclassified_student_only_sees_coed_blocks(self):
+        male_block = HostelBlock.objects.create(
+            name='Restricted North',
+            gender_restriction=HostelBlock.GenderRestriction.MALE,
+        )
+        Room.objects.create(
+            block=male_block,
+            room_number='201',
+            capacity=2,
+            is_verified=True,
+        )
+        student = User.objects.create_user(username='unclassified_room_browser')
+        StudentProfile.objects.create(
+            user=student,
+            current_room=self.available_room,
+            gender=StudentProfile.Gender.UNDISCLOSED,
+        )
+        self.client.force_login(student)
+
+        response = self.client.get(reverse('rooms:room_list'))
+
+        self.assertEqual(
+            list(response.context['rooms'].values_list('pk', flat=True)),
+            [self.available_room.pk, self.full_room.pk],
+        )
+        self.assertNotContains(response, 'Restricted North')
+
     def test_room_directory_and_health_check_render(self):
         self.assertEqual(self.client.get('/').status_code, 302)
         self.assertEqual(self.client.get('/healthz/').json(), {'status': 'ok'})
@@ -105,6 +194,23 @@ class RoomDirectoryTests(TestCase):
 
 
 class P04SampleDataCommandTests(TestCase):
+    def test_seeded_room_capacities_are_consistent_across_all_blocks(self):
+        extra_block = HostelBlock.objects.create(name='Additional House')
+        Room.objects.create(block=extra_block, room_number='104', capacity=1)
+        Room.objects.create(block=extra_block, room_number='105', capacity=1)
+
+        call_command('seed_p04_data', stdout=StringIO())
+
+        for block in HostelBlock.objects.all():
+            self.assertEqual(
+                Room.objects.get(block=block, room_number='104').capacity,
+                3,
+            )
+            self.assertEqual(
+                Room.objects.get(block=block, room_number='105').capacity,
+                4,
+            )
+
     def test_seeded_proposals_use_matched_requests_and_are_idempotent(self):
         call_command('seed_p04_data', stdout=StringIO())
 

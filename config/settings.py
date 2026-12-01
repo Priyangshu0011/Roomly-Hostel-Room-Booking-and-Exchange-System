@@ -19,6 +19,20 @@ from celery.schedules import crontab
 BASE_DIR = Path(__file__).resolve().parent.parent
 
 
+def load_local_env(path):
+    if not path.exists():
+        return
+    for raw_line in path.read_text(encoding='utf-8').splitlines():
+        line = raw_line.strip()
+        if not line or line.startswith('#') or '=' not in line:
+            continue
+        name, value = line.split('=', 1)
+        os.environ.setdefault(name.strip(), value.strip())
+
+
+load_local_env(BASE_DIR / '.env')
+
+
 DEBUG = os.environ.get('DEBUG', '0').lower() in ('true', '1', 'yes')
 SECRET_KEY = os.environ.get('SECRET_KEY', '')
 if not SECRET_KEY:
@@ -34,10 +48,12 @@ ALLOWED_HOSTS = csv_setting(
     'ALLOWED_HOSTS',
     render_hostname or 'localhost,127.0.0.1',
 )
-CSRF_TRUSTED_ORIGINS = csv_setting(
-    'CSRF_TRUSTED_ORIGINS',
-    f'https://{render_hostname}' if render_hostname else 'http://localhost,http://127.0.0.1',
+csrf_origins = (
+    f'https://{render_hostname},https://*.onrender.com'
+    if render_hostname
+    else 'http://localhost,http://127.0.0.1'
 )
+CSRF_TRUSTED_ORIGINS = csv_setting('CSRF_TRUSTED_ORIGINS', csrf_origins)
 
 
 # Application definition
@@ -197,7 +213,11 @@ SESSION_SAVE_EVERY_REQUEST = True
 SESSION_EXPIRE_AT_BROWSER_CLOSE = False
 SESSION_COOKIE_HTTPONLY = True
 
-CELERY_BROKER_URL = os.environ.get('CELERY_BROKER_URL', os.environ.get('REDIS_URL', 'redis://redis:6379/0'))
+default_celery_broker_url = 'redis://localhost:6379/0' if DEBUG else 'redis://redis:6379/0'
+CELERY_BROKER_URL = os.environ.get(
+    'CELERY_BROKER_URL',
+    os.environ.get('REDIS_URL', default_celery_broker_url),
+)
 CELERY_RESULT_BACKEND = os.environ.get('CELERY_RESULT_BACKEND', CELERY_BROKER_URL)
 CELERY_BEAT_SCHEDULE = {
     'process-exchange-workflows-every-minute': {

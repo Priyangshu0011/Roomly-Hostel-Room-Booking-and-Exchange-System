@@ -4,8 +4,12 @@ from django.contrib.auth.models import Group
 from django.contrib.auth import login, logout
 from django.contrib.auth.forms import AuthenticationForm
 from django.contrib.auth.decorators import login_required
+from django.http import JsonResponse
+from django.middleware.csrf import get_token
+from django.utils import timezone
 from django.utils.http import url_has_allowed_host_and_scheme
-from django.views.decorators.http import require_POST
+from django.views.decorators.cache import never_cache
+from django.views.decorators.http import require_GET, require_POST
 from rooms.models import HostelBlock, Room
 from swaps.models import (
     Approval,
@@ -18,6 +22,8 @@ from swaps.models import (
 )
 from swaps.permissions import (
     CHIEF_WARDEN_GROUP,
+    DEAN_GROUP,
+    HOSTEL_ADMIN_GROUP,
     STUDENT_GROUP,
     WARDEN_GROUP,
     can_approve_proposal,
@@ -27,6 +33,19 @@ from swaps.permissions import (
 )
 from .models import StudentProfile
 from .forms import StudentRegistrationForm
+
+
+def _open_exchange_requests():
+    return ExchangeRequest.objects.filter(
+        request_type=ExchangeRequest.RequestType.EXCHANGE,
+        status=ExchangeRequest.Status.OPEN,
+        expires_at__gt=timezone.now(),
+    ).select_related(
+        'requester__user',
+        'from_room__block',
+    ).prefetch_related(
+        'preferences__room__block',
+    ).order_by('-created_at', '-pk')
 
 
 def register_view(request):
@@ -73,6 +92,12 @@ def user_login_view(request):
     })
 
 
+@require_GET
+@never_cache
+def csrf_token_view(request):
+    return JsonResponse({'csrfToken': get_token(request)})
+
+
 @login_required(login_url='accounts:login')
 @require_POST
 def user_logout_view(request):
@@ -84,13 +109,25 @@ def user_logout_view(request):
 @login_required(login_url='accounts:login')
 def student_dashboard_view(request):
     user = request.user
+    assigned_roles = set(user.groups.values_list('name', flat=True))
+    if HOSTEL_ADMIN_GROUP in assigned_roles:
+        return _administrator_dashboard(request)
+    if CHIEF_WARDEN_GROUP in assigned_roles or WARDEN_GROUP in assigned_roles:
+        return _warden_dashboard(request)
+    if DEAN_GROUP in assigned_roles or (not user.is_superuser and can_view_analytics(user)):
+        return _dean_dashboard(request)
+    if STUDENT_GROUP in assigned_roles:
+        return _student_dashboard(request)
     if is_hostel_administrator(user):
         return _administrator_dashboard(request)
-    if has_role(user, CHIEF_WARDEN_GROUP) or has_role(user, WARDEN_GROUP):
-        return _warden_dashboard(request)
     if can_view_analytics(user):
         return _dean_dashboard(request)
 
+    return _student_dashboard(request)
+
+
+def _student_dashboard(request):
+    user = request.user
     profile, _ = StudentProfile.objects.get_or_create(user=request.user)
     assigned_room = profile.current_room
     requests = profile.exchange_requests.all()[:5]
@@ -123,7 +160,11 @@ def _administrator_dashboard(request):
         'verified_rooms': Room.objects.filter(is_verified=True, is_active=True).count(),
         'unverified_rooms': Room.objects.filter(is_verified=False).count(),
         'active_requests': ExchangeRequest.objects.filter(
-            status__in=(ExchangeRequest.Status.OPEN, ExchangeRequest.Status.MATCHED),
+            status__in=(
+                ExchangeRequest.Status.OPEN,
+                ExchangeRequest.Status.MATCHED,
+                ExchangeRequest.Status.RELEASE_APPROVED,
+            ),
         ).count(),
         'approval_queue': ExchangeProposal.objects.filter(
             status=ExchangeProposal.Status.AWAITING_APPROVAL,
@@ -145,17 +186,22 @@ def _warden_dashboard(request):
         proposal for proposal in proposals
         if can_approve_proposal(request.user, proposal)
     ]
-    is_chief_warden = has_role(request.user, CHIEF_WARDEN_GROUP)
+    is_chief_warden = request.user.groups.filter(name=CHIEF_WARDEN_GROUP).exists()
     assigned_blocks = (
         HostelBlock.objects.all()
         if is_chief_warden
         else HostelBlock.objects.filter(warden_assignments__user=request.user).distinct()
     )
+    open_requests = _open_exchange_requests()
+    if not is_chief_warden:
+        open_requests = open_requests.filter(from_room__block__in=assigned_blocks)
     context = {
         'dashboard_role': 'Chief warden' if is_chief_warden else 'Warden',
         'assigned_blocks': assigned_blocks,
         'pending_proposals': pending_proposals[:5],
         'pending_count': len(pending_proposals),
+        'open_requests': list(open_requests[:10]),
+        'open_request_count': open_requests.count(),
         'recent_approvals': Approval.objects.filter(
             approver=request.user,
         ).select_related('proposal').order_by('-decided_at')[:5],
@@ -164,17 +210,30 @@ def _warden_dashboard(request):
 
 
 def _dean_dashboard(request):
+    open_requests = _open_exchange_requests()
     request_count = ExchangeRequest.objects.count()
+    exchange_request_count = ExchangeRequest.objects.filter(
+        request_type=ExchangeRequest.RequestType.EXCHANGE,
+    ).count()
     matched_request_count = ProposalParticipant.objects.values(
         'exchange_request_id',
     ).distinct().count()
     context = {
         'dashboard_role': 'Student Welfare Dean',
+        'open_requests': list(open_requests[:10]),
+        'open_request_count': open_requests.count(),
         'request_count': request_count,
+        'exchange_request_count': exchange_request_count,
         'matched_request_count': matched_request_count,
-        'match_rate': round(matched_request_count * 100 / request_count, 1) if request_count else 0,
+        'match_rate': (
+            round(matched_request_count * 100 / exchange_request_count, 1)
+            if exchange_request_count else 0
+        ),
         'completed_count': ExchangeProposal.objects.filter(
             status=ExchangeProposal.Status.EXECUTED,
+        ).count() + ExchangeRequest.objects.filter(
+            request_type=ExchangeRequest.RequestType.TRANSFER,
+            status=ExchangeRequest.Status.COMPLETED,
         ).count(),
         'pending_count': ExchangeProposal.objects.filter(
             status=ExchangeProposal.Status.AWAITING_APPROVAL,

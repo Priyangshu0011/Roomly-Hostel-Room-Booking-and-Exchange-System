@@ -14,7 +14,9 @@ def eligibility_reasons(profile, target_room=None, now=None, policy=None):
         assigned_at = profile.current_room_assigned_at
         policy = policy or PolicyRule.current()
         cooling_off_days = policy.cooling_off_days if policy else 30
-        if assigned_at is None:
+        if getattr(profile, 'cooling_off_override', False):
+            pass
+        elif assigned_at is None:
             reasons.append('Your room allocation date is missing; contact the hostel administrator.')
         elif (now - assigned_at).days < cooling_off_days:
             days_left = cooling_off_days - (now - assigned_at).days

@@ -4,11 +4,35 @@ from django.contrib.auth.decorators import login_required
 from django.core.exceptions import PermissionDenied
 from accounts.models import WardenAssignment
 from swaps.models import ExchangeProposal, ExchangeRequest, PolicyRule
+from swaps.permissions import (
+    DEAN_GROUP,
+    CHIEF_WARDEN_GROUP,
+    WARDEN_GROUP,
+    has_role,
+)
+from .access import rooms_visible_to_student
 from .models import HostelBlock, Room
 
 
+def _rooms_for_user(request, rooms):
+    user = request.user
+    staff_view = (
+        user.has_perm('rooms.manage_room_inventory')
+        or user.has_perm('swaps.review_exchangeproposal')
+        or user.has_perm('swaps.review_roomtransferrequest')
+        or user.has_perm('swaps.view_exchangeanalytics')
+        or has_role(user, WARDEN_GROUP)
+        or has_role(user, CHIEF_WARDEN_GROUP)
+        or has_role(user, DEAN_GROUP)
+    )
+    profile = getattr(user, 'student_profile', None) if user.is_authenticated else None
+    if profile is not None and not staff_view:
+        rooms = rooms_visible_to_student(rooms, profile)
+    return rooms
+
+
 def room_list_view(request):
-    rooms = Room.objects.select_related('block').annotate(
+    rooms = _rooms_for_user(request, Room.objects.select_related('block')).annotate(
         occupancy=Count('occupants')
     ).annotate(
         available_spots=F('capacity') - F('occupancy')
@@ -38,7 +62,7 @@ def room_list_view(request):
         'capacity_options': range(1, 11),
         'available_only': available_only,
         'total_rooms_count': rooms.count(),
-        'available_rooms_count': Room.objects.annotate(
+        'available_rooms_count': _rooms_for_user(request, Room.objects.all()).annotate(
             occupancy=Count('occupants')
         ).filter(occupancy__lt=F('capacity'), is_verified=True, is_active=True).count(),
         'total_blocks_count': rooms.values('block_id').distinct().count(),
@@ -49,7 +73,10 @@ def room_list_view(request):
 
 def room_detail_view(request, room_id):
     can_manage_inventory = request.user.has_perm('rooms.manage_room_inventory')
-    rooms = Room.objects.select_related('block').annotate(occupant_count=Count('occupants'))
+    rooms = _rooms_for_user(
+        request,
+        Room.objects.select_related('block'),
+    ).annotate(occupant_count=Count('occupants'))
     if not can_manage_inventory:
         rooms = rooms.filter(is_verified=True, is_active=True)
     room = get_object_or_404(rooms, pk=room_id)

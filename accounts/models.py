@@ -27,6 +27,10 @@ class StudentProfile(models.Model):
     fees_clear = models.BooleanField(default=True)
     disciplinary_hold = models.BooleanField(default=False)
     fee_status_updated_at = models.DateTimeField(null=True, blank=True)
+    cooling_off_override = models.BooleanField(
+        default=False,
+        help_text='Allow this student to exchange rooms regardless of the cooling-off period.',
+    )
 
     class Meta:
         verbose_name = 'Student Profile'

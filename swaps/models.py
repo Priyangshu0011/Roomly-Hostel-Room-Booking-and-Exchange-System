@@ -7,12 +7,18 @@ from django.utils import timezone
 
 
 class ExchangeRequest(models.Model):
+    class RequestType(models.TextChoices):
+        EXCHANGE = 'EXCHANGE', 'Reciprocal exchange'
+        TRANSFER = 'TRANSFER', 'Staged room transfer'
+
     class Status(models.TextChoices):
         OPEN = 'OPEN', 'Open'
         MATCHED = 'MATCHED', 'In a proposal'
+        RELEASE_APPROVED = 'RELEASE_APPROVED', 'Source release approved'
         WITHDRAWN = 'WITHDRAWN', 'Withdrawn'
         EXPIRED = 'EXPIRED', 'Expired'
         COMPLETED = 'COMPLETED', 'Completed'
+        REJECTED = 'REJECTED', 'Rejected'
 
     requester = models.ForeignKey(
         'accounts.StudentProfile',
@@ -29,7 +35,12 @@ class ExchangeRequest(models.Model):
         through='RequestPreference',
         related_name='exchange_preferences',
     )
-    status = models.CharField(max_length=12, choices=Status.choices, default=Status.OPEN)
+    request_type = models.CharField(
+        max_length=12,
+        choices=RequestType.choices,
+        default=RequestType.EXCHANGE,
+    )
+    status = models.CharField(max_length=20, choices=Status.choices, default=Status.OPEN)
     reason = models.CharField(max_length=500, blank=True)
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
@@ -40,12 +51,15 @@ class ExchangeRequest(models.Model):
         constraints = [
             models.UniqueConstraint(
                 fields=('requester',),
-                condition=Q(status__in=('OPEN', 'MATCHED')),
+                condition=Q(status__in=('OPEN', 'MATCHED', 'RELEASE_APPROVED')),
                 name='one_active_exchange_request_per_student',
             ),
         ]
         indexes = [
             models.Index(fields=('status', 'expires_at'), name='exchange_status_expiry_idx'),
+        ]
+        permissions = [
+            ('review_roomtransferrequest', 'Can review staged room transfer requests'),
         ]
 
     def __str__(self):
@@ -77,6 +91,55 @@ class RequestPreference(models.Model):
                 name='unique_exchange_preference_priority',
             ),
         ]
+
+
+class TransferRequestReview(models.Model):
+    class Stage(models.TextChoices):
+        RELEASE = 'RELEASE', 'Source-block release'
+        ACCEPTANCE = 'ACCEPTANCE', 'Destination-block acceptance'
+
+    class Decision(models.TextChoices):
+        APPROVED = 'APPROVED', 'Approved'
+        REJECTED = 'REJECTED', 'Rejected'
+
+    exchange_request = models.ForeignKey(
+        ExchangeRequest,
+        on_delete=models.PROTECT,
+        related_name='transfer_reviews',
+    )
+    stage = models.CharField(max_length=12, choices=Stage.choices)
+    block = models.ForeignKey(
+        'rooms.HostelBlock',
+        on_delete=models.PROTECT,
+        related_name='transfer_request_reviews',
+    )
+    decision = models.CharField(max_length=10, choices=Decision.choices)
+    approver = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.PROTECT,
+        related_name='transfer_request_reviews',
+    )
+    destination_room = models.ForeignKey(
+        'rooms.Room',
+        on_delete=models.PROTECT,
+        null=True,
+        blank=True,
+        related_name='transfer_request_reviews',
+    )
+    remarks = models.CharField(max_length=1000)
+    decided_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ('decided_at', 'pk')
+        constraints = [
+            models.UniqueConstraint(
+                fields=('exchange_request', 'stage', 'block'),
+                name='unique_transfer_review_per_request_stage_block',
+            ),
+        ]
+
+    def __str__(self):
+        return f'{self.get_stage_display()} · request #{self.exchange_request_id} · {self.get_decision_display()}'
 
 
 class PolicyRule(models.Model):
@@ -195,6 +258,7 @@ class ProposalParticipant(models.Model):
         related_name='proposal_arrivals',
     )
     response = models.CharField(max_length=10, choices=Response.choices, default=Response.PENDING)
+    decline_remarks = models.CharField(max_length=1000, blank=True)
     responded_at = models.DateTimeField(null=True, blank=True)
 
     class Meta:

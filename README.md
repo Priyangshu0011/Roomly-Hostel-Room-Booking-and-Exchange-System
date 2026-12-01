@@ -3,16 +3,16 @@
 Roomly provides an official, auditable workflow for hostel room exchanges:
 
 - Students submit room preferences, subject to eligibility and block policy.
+- Same-block staged transfers complete with one block-warden approval; cross-block transfers require source-block release followed by destination-block acceptance. Chief Wardens and Student Welfare Deans can review both stages.
 - The matching engine finds direct exchanges and bounded rotation cycles.
 - Every resident in a proposal must accept before an authorised warden reviews it.
+- Students can review participant responses, optional decline explanations, and decision remarks; wardens can review their own decisions, while chief wardens and authorized oversight roles can review hostel-wide history.
 - Approval updates all room allocations in one PostgreSQL transaction and creates a transfer record.
-- Hostel administrators configure room inventory and exchange rules; wardens are scoped to assigned blocks; Chief Wardens handle cross-block exchanges; Deans have read-only analytics access.
+- Hostel administrators configure room inventory and exchange rules. Wardens review requests for their assigned blocks; Chief Wardens can review across blocks; Student Welfare Deans can review staged transfers and view analytics.
 
-## Run locally with Docker Desktop
+## Run locally
 
-Requirements: Docker Desktop with Docker Compose enabled.
-
-1. Copy the environment template and generate a local secret:
+1. Create the local environment file and generate a local secret:
 
    ```powershell
    Copy-Item .env.example .env
@@ -20,16 +20,20 @@ Requirements: Docker Desktop with Docker Compose enabled.
    (Get-Content .env -Raw).Replace('replace-with-a-unique-secret-key', $key) | Set-Content .env -NoNewline
    ```
 
-2. Start PostgreSQL, Redis, Django, the Celery worker, and Celery Beat:
+2. Install dependencies and start Django:
 
    ```powershell
-   docker compose up --build -d
-   docker compose exec web python manage.py createsuperuser
+   python -m pip install -r requirements.txt
+   python manage.py migrate
+   python manage.py setup_roles
+   python manage.py createsuperuser
+   python manage.py runserver
    ```
 
-   Migrations and standard role permissions run when the web service starts.
-   Visit <http://localhost:8000/>. The administrator portal is at
-   <http://localhost:8000/admin/>.
+   Visit <http://127.0.0.1:8000/>. Use the administrator portal at
+   <http://127.0.0.1:8000/admin/>.
+
+   Keep one hostname consistently: use either `localhost` or `127.0.0.1`.
 
 3. In Admin, create hostel blocks and rooms, verify each room, assign student
    room allocations and eligibility, configure an active exchange policy, and
@@ -37,13 +41,26 @@ Requirements: Docker Desktop with Docker Compose enabled.
    groups (`Wardens`, `Chief Wardens`, `Hostel Administrators`, or
    `Student Welfare Deans`).
 
-Stop with `docker compose down`. The PostgreSQL volume persists. Use
-`docker compose down -v` only when intentionally deleting local database data.
+4. To run reciprocal matching locally, start Redis on `localhost:6379` (for
+   example, `docker run --rm --name roomly-redis -p 6379:6379 redis:7-alpine`),
+   then run these commands in separate terminals:
+
+   ```powershell
+   celery -A config worker --loglevel=info --pool=solo
+   celery -A config beat --loglevel=info
+   ```
+
+   Beat schedules matching once a minute and the worker processes it. Without
+   both services, reciprocal requests remain open until a Chief Warden runs
+   matching from the dashboard. Each matched student must accept the proposal
+   from their Proposals page before it appears in the warden approval queue.
+   Staged transfers do not use matching; their approvals are entered manually
+   from the **Room transfer reviews** queue.
 
 ## Run tests
 
 ```powershell
-docker compose exec web python manage.py test
+python manage.py test
 ```
 
 The PostgreSQL concurrency test uses separate threads and is skipped on

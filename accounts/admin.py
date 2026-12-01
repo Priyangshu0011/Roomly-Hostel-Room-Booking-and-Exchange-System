@@ -15,6 +15,7 @@ class StudentProfileAdmin(admin.ModelAdmin):
         'gender',
         'fees_clear',
         'disciplinary_hold',
+        'cooling_off_override',
         'current_room_assigned_at',
     )
     list_filter = (
@@ -22,6 +23,7 @@ class StudentProfileAdmin(admin.ModelAdmin):
         'gender',
         'fees_clear',
         'disciplinary_hold',
+        'cooling_off_override',
     )
     search_fields = (
         'user__username',
@@ -33,7 +35,14 @@ class StudentProfileAdmin(admin.ModelAdmin):
     readonly_fields = ('current_room_assigned_at', 'fee_status_updated_at')
     fieldsets = (
         ('Student and room', {'fields': ('user', 'gender', 'current_room', 'current_room_assigned_at')}),
-        ('Eligibility', {'fields': ('fees_clear', 'fee_status_updated_at', 'disciplinary_hold')}),
+        ('Eligibility', {
+            'fields': (
+                'fees_clear',
+                'fee_status_updated_at',
+                'disciplinary_hold',
+                'cooling_off_override',
+            ),
+        }),
     )
 
     def has_module_permission(self, request):
@@ -85,11 +94,15 @@ class StudentProfileAdmin(admin.ModelAdmin):
             if room.block.gender_restriction != 'C' and room.block.gender_restriction != obj.gender:
                 raise ValidationError('This student does not meet the destination block policy.')
 
-        eligibility_changed = previous and (
+        fee_status_changed = previous and (
             previous.fees_clear != obj.fees_clear
             or previous.disciplinary_hold != obj.disciplinary_hold
         )
-        if eligibility_changed:
+        eligibility_changed = previous and (
+            fee_status_changed
+            or previous.cooling_off_override != obj.cooling_off_override
+        )
+        if fee_status_changed:
             obj.fee_status_updated_at = timezone.now()
         super().save_model(request, obj, form, change)
 
@@ -104,10 +117,67 @@ class StudentProfileAdmin(admin.ModelAdmin):
                 'room_id': obj.current_room_id,
                 'fees_clear': obj.fees_clear,
                 'disciplinary_hold': obj.disciplinary_hold,
+                'cooling_off_override': obj.cooling_off_override,
             },
         )
         if eligibility_changed:
             messages.success(request, 'Student eligibility changes were recorded in the audit trail.')
+
+    @admin.action(description='Remove cooling-off period for selected students')
+    def remove_cooling_off(self, request, queryset):
+        profiles_to_change = list(
+            queryset.filter(cooling_off_override=False).values_list('pk', flat=True)
+        )
+        changed = len(profiles_to_change)
+        if changed:
+            StudentProfile.objects.filter(pk__in=profiles_to_change).update(cooling_off_override=True)
+        from swaps.models import AuditEntry
+
+        for profile_id in profiles_to_change:
+            AuditEntry.objects.create(
+                actor=request.user,
+                action='student.cooling_off_override_added',
+                object_type='StudentProfile',
+                object_id=str(profile_id),
+                details={'cooling_off_override': True},
+            )
+        if changed:
+            self.message_user(
+                request,
+                f'Removed the cooling-off period for {changed} student(s).',
+                messages.SUCCESS,
+            )
+        else:
+            self.message_user(request, 'No students required a cooling-off override.', messages.INFO)
+
+    @admin.action(description='Restore cooling-off period for selected students')
+    def restore_cooling_off(self, request, queryset):
+        profiles_to_change = list(
+            queryset.filter(cooling_off_override=True).values_list('pk', flat=True)
+        )
+        changed = len(profiles_to_change)
+        if changed:
+            StudentProfile.objects.filter(pk__in=profiles_to_change).update(cooling_off_override=False)
+        from swaps.models import AuditEntry
+
+        for profile_id in profiles_to_change:
+            AuditEntry.objects.create(
+                actor=request.user,
+                action='student.cooling_off_override_removed',
+                object_type='StudentProfile',
+                object_id=str(profile_id),
+                details={'cooling_off_override': False},
+            )
+        if changed:
+            self.message_user(
+                request,
+                f'Restored the cooling-off period for {changed} student(s).',
+                messages.SUCCESS,
+            )
+        else:
+            self.message_user(request, 'No students had a cooling-off override.', messages.INFO)
+
+    actions = ('remove_cooling_off', 'restore_cooling_off')
 
 
 @admin.register(WardenAssignment)

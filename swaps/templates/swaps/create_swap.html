@@ -8,24 +8,31 @@
     <aside class="form-aside">
         <p class="eyebrow">Official room change</p>
         <h2>Share where you would like to move.</h2>
-        <p>Your request is matched with compatible residents. Every person in a proposal must accept before a warden can review it.</p>
+        <p>Choose either a staged room transfer or a reciprocal exchange. Staged transfers require approval from the source block before the destination block can accept you.</p>
         <ul class="benefit-list">
             <li>Eligibility and block rules are checked before submission</li>
-            <li>Direct and multi-resident rotations are considered</li>
-            <li>No room changes until the authorised approval is recorded</li>
+            <li>Source-block release must be approved first</li>
+            <li>The destination block can accept only into a room with available capacity</li>
+            <li>Reciprocal exchanges remain available as a separate workflow</li>
         </ul>
         {% if policy %}
             <p class="form-help">Requests remain active for {{ policy.request_validity_days }} days. Cooling-off period: {{ policy.cooling_off_days }} days.</p>
         {% endif %}
     </aside>
     <div class="form-content">
-        <h1>{% if exchange_request %}Edit request #{{ exchange_request.id }}{% else %}Create an exchange request{% endif %}</h1>
+        <h1>{% if exchange_request %}Edit request #{{ exchange_request.id }}{% else %}Create a room request{% endif %}</h1>
         <p>Your current room: <strong>{{ profile.current_room.block.name }} · Room {{ profile.current_room.room_number }}</strong>.</p>
         {% if form.non_field_errors %}
             <div class="form-errors" role="alert">{{ form.non_field_errors }}</div>
         {% endif %}
-        <form method="post" action="{% if exchange_request %}{% url 'swaps:edit' exchange_request.id %}{% else %}{% url 'swaps:create' %}{% endif %}" class="form-stack">
+        <form method="post" action="{% if exchange_request %}{% url 'swaps:edit' exchange_request.id %}{% else %}{% url 'swaps:create' %}{% endif %}" class="form-stack" data-room-request-form>
             {% csrf_token %}
+            <div class="form-field">
+                <span class="field-label">{{ form.request_type.label }}</span>
+                {{ form.request_type }}
+                {% if form.request_type.errors %}<div class="form-errors" role="alert">{{ form.request_type.errors }}</div>{% endif %}
+                <span class="form-help">{{ form.request_type.help_text }}</span>
+            </div>
             <div class="form-field">
                 <label for="{{ form.preferred_rooms.id_for_label }}">{{ form.preferred_rooms.label }}</label>
                 {{ form.preferred_rooms }}

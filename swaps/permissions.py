@@ -26,6 +26,20 @@ def can_view_analytics(user):
     return user.is_authenticated and user.has_perm('swaps.view_exchangeanalytics')
 
 
+def can_review_transfer_requests(user):
+    return user.is_authenticated and user.has_perm('swaps.review_roomtransferrequest')
+
+
+def can_review_transfer_request_in_block(user, block_id):
+    if not can_review_transfer_requests(user):
+        return False
+    if user.is_superuser or has_role(user, CHIEF_WARDEN_GROUP) or has_role(user, DEAN_GROUP):
+        return True
+    if not has_role(user, WARDEN_GROUP):
+        return False
+    return WardenAssignment.objects.filter(user=user, block_id=block_id).exists()
+
+
 def can_approve_proposal(user, proposal):
     if not user.is_authenticated:
         return False

@@ -16,9 +16,10 @@ from .models import (
     PolicyRule,
     ProposalParticipant,
     RequestPreference,
+    TransferRequestReview,
     TransferRecord,
 )
-from .permissions import can_approve_proposal
+from .permissions import can_approve_proposal, can_review_transfer_request_in_block
 from .policies import eligibility_reasons
 
 
@@ -54,7 +55,13 @@ def validate_request(profile, target_rooms, now=None, policy=None):
     return list(dict.fromkeys(reasons))
 
 
-def create_exchange_request(profile_id, target_rooms, reason='', actor=None):
+def create_exchange_request(
+    profile_id,
+    target_rooms,
+    reason='',
+    actor=None,
+    request_type=ExchangeRequest.RequestType.EXCHANGE,
+):
     now = timezone.now()
     policy = active_policy()
     target_rooms = list(target_rooms)
@@ -65,14 +72,21 @@ def create_exchange_request(profile_id, target_rooms, reason='', actor=None):
         reasons = validate_request(profile, target_rooms, now=now, policy=policy)
         if reasons:
             raise ValidationError(reasons)
+        if request_type not in ExchangeRequest.RequestType.values:
+            raise ValidationError('Choose a valid request workflow.')
         if ExchangeRequest.objects.filter(
             requester=profile,
-            status__in=(ExchangeRequest.Status.OPEN, ExchangeRequest.Status.MATCHED),
+            status__in=(
+                ExchangeRequest.Status.OPEN,
+                ExchangeRequest.Status.MATCHED,
+                ExchangeRequest.Status.RELEASE_APPROVED,
+            ),
         ).exists():
             raise ValidationError('You already have an active exchange request.')
         exchange_request = ExchangeRequest.objects.create(
             requester=profile,
             from_room=profile.current_room,
+            request_type=request_type,
             status=ExchangeRequest.Status.OPEN,
             reason=reason,
             expires_at=now + timedelta(days=policy.request_validity_days),
@@ -84,7 +98,197 @@ def create_exchange_request(profile_id, target_rooms, reason='', actor=None):
         audit(actor, 'request.created', exchange_request, {
             'from_room_id': exchange_request.from_room_id,
             'preferred_room_ids': [room.pk for room in target_rooms],
+            'request_type': request_type,
         })
+    return exchange_request
+
+
+def review_transfer_request(
+    exchange_request_id,
+    approver,
+    stage,
+    block_id,
+    decision,
+    remarks,
+    destination_room_id=None,
+):
+    if stage not in TransferRequestReview.Stage.values:
+        raise ValidationError('Choose a valid review stage.')
+    if decision not in TransferRequestReview.Decision.values:
+        raise ValidationError('Choose a valid review decision.')
+    remarks = remarks.strip()
+    if not remarks:
+        raise ValidationError('Decision remarks are required.')
+    if len(remarks) > 1000:
+        raise ValidationError('Decision remarks cannot exceed 1000 characters.')
+
+    request_snapshot = ExchangeRequest.objects.select_related('from_room').get(
+        pk=exchange_request_id,
+    )
+    if request_snapshot.request_type != ExchangeRequest.RequestType.TRANSFER:
+        raise ValidationError('This request does not use staged transfer approvals.')
+
+    destination_room = None
+    if destination_room_id is not None:
+        try:
+            destination_room = Room.objects.get(pk=destination_room_id)
+        except Room.DoesNotExist as error:
+            raise ValidationError('Choose a valid destination room.') from error
+
+    room_ids = {request_snapshot.from_room_id}
+    if destination_room is not None:
+        room_ids.add(destination_room.pk)
+    now = timezone.now()
+    expired = False
+
+    with transaction.atomic():
+        locked_rooms = {
+            room.pk: room
+            for room in Room.objects.select_for_update().filter(pk__in=room_ids).order_by('pk')
+        }
+        if destination_room is not None:
+            destination_room = locked_rooms.get(destination_room.pk)
+            if destination_room is None:
+                raise ValidationError('The destination room changed while this request was reviewed.')
+        profile = StudentProfile.objects.select_for_update().select_related(
+            'user',
+            'current_room__block',
+        ).get(pk=request_snapshot.requester_id)
+        exchange_request = ExchangeRequest.objects.select_for_update().select_related(
+            'from_room__block',
+        ).get(pk=exchange_request_id)
+
+        if exchange_request.request_type != ExchangeRequest.RequestType.TRANSFER:
+            raise ValidationError('This request does not use staged transfer approvals.')
+        if not can_review_transfer_request_in_block(approver, block_id):
+            raise PermissionDenied('You are not authorised to review this request for that hostel block.')
+        if exchange_request.expires_at <= now:
+            exchange_request.status = ExchangeRequest.Status.EXPIRED
+            exchange_request.save(update_fields=('status', 'updated_at'))
+            audit(approver, 'transfer_request.expired', exchange_request)
+            expired = True
+        elif profile.current_room_id != exchange_request.from_room_id:
+            raise ValidationError('The student’s current allocation changed after the request was submitted.')
+        elif stage == TransferRequestReview.Stage.RELEASE:
+            if exchange_request.status != ExchangeRequest.Status.OPEN:
+                raise ValidationError('This request is no longer waiting for source-block approval.')
+            if exchange_request.from_room.block_id != block_id:
+                raise PermissionDenied('Only the source-block reviewer can approve the release stage.')
+            if not exchange_request.preferences.exclude(
+                room__block_id=exchange_request.from_room.block_id,
+            ).exists():
+                raise ValidationError('Source-block release is only needed for a move to another block.')
+            if TransferRequestReview.objects.filter(
+                exchange_request=exchange_request,
+                stage=stage,
+                block_id=block_id,
+            ).exists():
+                raise ValidationError('The source-block decision has already been recorded.')
+
+            TransferRequestReview.objects.create(
+                exchange_request=exchange_request,
+                stage=stage,
+                block_id=block_id,
+                decision=decision,
+                approver=approver,
+                remarks=remarks,
+            )
+            exchange_request.status = (
+                ExchangeRequest.Status.RELEASE_APPROVED
+                if decision == TransferRequestReview.Decision.APPROVED
+                else ExchangeRequest.Status.REJECTED
+            )
+            exchange_request.save(update_fields=('status', 'updated_at'))
+            audit(approver, 'transfer_request.release_reviewed', exchange_request, {
+                'decision': decision,
+                'block_id': block_id,
+                'remarks': remarks,
+            })
+        else:
+            same_block_move = block_id == exchange_request.from_room.block_id
+            if same_block_move:
+                if exchange_request.status not in (
+                    ExchangeRequest.Status.OPEN,
+                    ExchangeRequest.Status.RELEASE_APPROVED,
+                ):
+                    raise ValidationError('This request is no longer waiting for a same-block move decision.')
+            elif exchange_request.status != ExchangeRequest.Status.RELEASE_APPROVED:
+                raise ValidationError('The source block must approve release before destination review.')
+            if not exchange_request.preferences.filter(room__block_id=block_id).exists():
+                raise PermissionDenied('This request has no preferred room in that hostel block.')
+            if TransferRequestReview.objects.filter(
+                exchange_request=exchange_request,
+                stage=stage,
+                block_id=block_id,
+            ).exists():
+                raise ValidationError('This destination block has already recorded a decision.')
+            if decision == TransferRequestReview.Decision.APPROVED:
+                if destination_room is None:
+                    raise ValidationError('Choose a destination room to accept the student.')
+                if destination_room.pk not in locked_rooms:
+                    raise ValidationError('The destination room changed while this request was reviewed.')
+                if (
+                    destination_room.block_id != block_id
+                    or not exchange_request.preferences.filter(room_id=destination_room.pk).exists()
+                ):
+                    raise ValidationError('Choose one of the student’s preferred rooms in this destination block.')
+                if not destination_room.is_active or not destination_room.is_verified:
+                    raise ValidationError('The destination room must be active and verified.')
+                if StudentProfile.objects.filter(
+                    current_room_id=destination_room.pk,
+                ).exclude(pk=profile.pk).count() >= destination_room.capacity:
+                    raise ValidationError('The destination room no longer has available capacity.')
+                reasons = eligibility_reasons(
+                    profile,
+                    target_room=destination_room,
+                    now=now,
+                    policy=active_policy(),
+                )
+                if reasons:
+                    raise ValidationError(reasons)
+
+            TransferRequestReview.objects.create(
+                exchange_request=exchange_request,
+                stage=stage,
+                block_id=block_id,
+                decision=decision,
+                approver=approver,
+                destination_room=destination_room if decision == TransferRequestReview.Decision.APPROVED else None,
+                remarks=remarks,
+            )
+            if decision == TransferRequestReview.Decision.APPROVED:
+                profile.current_room = destination_room
+                profile.current_room_assigned_at = now
+                profile.save(update_fields=('current_room', 'current_room_assigned_at'))
+                exchange_request.status = ExchangeRequest.Status.COMPLETED
+                exchange_request.save(update_fields=('status', 'updated_at'))
+                audit(approver, 'transfer_request.completed', exchange_request, {
+                    'from_room_id': exchange_request.from_room_id,
+                    'to_room_id': destination_room.pk,
+                    'block_id': block_id,
+                })
+            else:
+                destination_block_ids = set(
+                    exchange_request.preferences.values_list('room__block_id', flat=True)
+                )
+                reviewed_block_ids = set(
+                    TransferRequestReview.objects.filter(
+                        exchange_request=exchange_request,
+                        stage=TransferRequestReview.Stage.ACCEPTANCE,
+                        decision=TransferRequestReview.Decision.REJECTED,
+                    ).values_list('block_id', flat=True)
+                )
+                if destination_block_ids.issubset(reviewed_block_ids):
+                    exchange_request.status = ExchangeRequest.Status.REJECTED
+                    exchange_request.save(update_fields=('status', 'updated_at'))
+                audit(approver, 'transfer_request.destination_declined', exchange_request, {
+                    'block_id': block_id,
+                    'remarks': remarks,
+                    'request_rejected': exchange_request.status == ExchangeRequest.Status.REJECTED,
+                })
+
+    if expired:
+        raise ValidationError('This request has expired.')
     return exchange_request
 
 
@@ -168,14 +372,20 @@ def _expire_proposal(proposal, now, actor=None):
 def expire_exchange_workflows(now=None):
     now = now or timezone.now()
     expired_request_ids = list(ExchangeRequest.objects.filter(
-        status=ExchangeRequest.Status.OPEN,
+        status__in=(
+            ExchangeRequest.Status.OPEN,
+            ExchangeRequest.Status.RELEASE_APPROVED,
+        ),
         expires_at__lte=now,
     ).order_by('pk').values_list('pk', flat=True))
     request_count = 0
     for request_id in expired_request_ids:
         with transaction.atomic():
             exchange_request = ExchangeRequest.objects.select_for_update().get(pk=request_id)
-            if exchange_request.status != ExchangeRequest.Status.OPEN or exchange_request.expires_at > now:
+            if exchange_request.status not in (
+                ExchangeRequest.Status.OPEN,
+                ExchangeRequest.Status.RELEASE_APPROVED,
+            ) or exchange_request.expires_at > now:
                 continue
             exchange_request.status = ExchangeRequest.Status.EXPIRED
             exchange_request.save(update_fields=('status', 'updated_at'))
@@ -315,7 +525,13 @@ def create_matching_proposals(requested_by=None, now=None, max_proposals=250):
     return proposals
 
 
-def respond_to_proposal(proposal_id, profile_id, accept, actor):
+def respond_to_proposal(proposal_id, profile_id, accept, actor, remarks=''):
+    if not isinstance(remarks, str):
+        raise ValidationError('The decline explanation must be text.')
+    remarks = remarks.strip() if not accept else ''
+    if len(remarks) > 1000:
+        raise ValidationError('The decline explanation cannot exceed 1000 characters.')
+
     now = timezone.now()
     expired = False
     with transaction.atomic():
@@ -339,10 +555,12 @@ def respond_to_proposal(proposal_id, profile_id, accept, actor):
                 ProposalParticipant.Response.ACCEPTED
                 if accept else ProposalParticipant.Response.DECLINED
             )
+            participant.decline_remarks = remarks
             participant.responded_at = now
-            participant.save(update_fields=('response', 'responded_at'))
+            participant.save(update_fields=('response', 'decline_remarks', 'responded_at'))
             audit(actor, 'proposal.accepted' if accept else 'proposal.declined', proposal, {
                 'student_id': profile_id,
+                'remarks': remarks,
             })
             if not accept:
                 proposal.status = ExchangeProposal.Status.DECLINED

@@ -35,6 +35,7 @@
             <div class="button-row">
                 <a class="button button-quiet" href="{% url 'admin:swaps_policyrule_changelist' %}">Exchange policy</a>
                 <a class="button button-quiet" href="{% url 'admin:accounts_wardenassignment_changelist' %}">Warden assignments</a>
+                <a class="button button-quiet" href="{% url 'swaps:decision_history' %}">Decision history</a>
             </div>
         </article>
     </section>
@@ -66,7 +67,12 @@
         <article class="panel panel-pad">
             <div class="section-heading">
                 <div><p class="eyebrow">Approval queue</p><h2>Exchanges ready for review</h2></div>
-                <a class="room-link" href="{% url 'swaps:approval_queue' %}">Open queue &rarr;</a>
+                <div class="button-row">
+                    <a class="room-link" href="{% url 'swaps:approval_queue' %}">Exchange proposals &rarr;</a>
+                    {% if perms.swaps.review_roomtransferrequest %}
+                        <a class="room-link" href="{% url 'swaps:transfer_approval_queue' %}">Room transfer reviews &rarr;</a>
+                    {% endif %}
+                </div>
             </div>
             {% if pending_proposals %}
                 <ul class="request-list">
@@ -96,7 +102,41 @@
         </article>
     </section>
     <section class="panel panel-pad subsection">
-        <div class="section-heading"><div><p class="eyebrow">Decision history</p><h2>Your recent approvals</h2></div></div>
+        <div class="section-heading">
+            <div><p class="eyebrow">Reciprocal exchanges · waiting for a match</p><h2>Open exchange requests <span class="muted">({{ open_request_count }})</span></h2></div>
+            {% if dashboard_role == 'Chief warden' %}
+                <form method="post" action="{% url 'swaps:run_matching' %}">
+                    {% csrf_token %}
+                    <button class="button button-quiet" type="submit">Run matching now</button>
+                </form>
+            {% endif %}
+        </div>
+        <p>These reciprocal exchange requests have not formed a proposal yet. Matching runs automatically when the scheduler is active; a Chief Warden can run it now if needed. Staged room transfers are reviewed separately.</p>
+        {% if open_requests %}
+            <ul class="request-list">
+                {% for exchange_request in open_requests %}
+                    <li class="request-item">
+                        <div>
+                            <strong>{{ exchange_request.requester.user.get_full_name|default:exchange_request.requester.user.username }}</strong>
+                            <span class="muted"> · {{ exchange_request.from_room.block.name }} {{ exchange_request.from_room.room_number }} wants</span>
+                            {% for preference in exchange_request.preferences.all %}
+                                <span>{{ preference.room.block.name }} {{ preference.room.room_number }}{% if not forloop.last %}, {% endif %}</span>
+                            {% endfor %}
+                            <br><span class="muted">Submitted {{ exchange_request.created_at|date:"M j, Y, g:i a" }} · Expires {{ exchange_request.expires_at|date:"M j, Y, g:i a" }}</span>
+                        </div>
+                        <span class="room-gender">Open</span>
+                    </li>
+                {% endfor %}
+            </ul>
+        {% else %}
+            <p class="empty-inline">There are no open exchange requests in your scope.</p>
+        {% endif %}
+    </section>
+    <section class="panel panel-pad subsection">
+        <div class="section-heading">
+            <div><p class="eyebrow">Decision history</p><h2>Your recent approvals</h2></div>
+            <a class="room-link" href="{% url 'swaps:decision_history' %}">View decision history &rarr;</a>
+        </div>
         {% if recent_approvals %}
             <ul class="request-list">
                 {% for approval in recent_approvals %}
@@ -110,9 +150,34 @@
 {% else %}
     <section class="stats-grid" aria-label="Student welfare overview">
         <div class="stat-card"><span class="stat-icon" aria-hidden="true">↔</span><div><span class="stat-value">{{ request_count }}</span><span class="stat-label">Exchange requests</span></div></div>
-        <div class="stat-card"><span class="stat-icon" aria-hidden="true">▦</span><div><span class="stat-value">{{ match_rate }}%</span><span class="stat-label">Requests matched</span></div></div>
+        <div class="stat-card"><span class="stat-icon" aria-hidden="true">▦</span><div><span class="stat-value">{{ match_rate }}%</span><span class="stat-label">Reciprocal requests matched</span></div></div>
         <div class="stat-card"><span class="stat-icon" aria-hidden="true">✓</span><div><span class="stat-value">{{ completed_count }}</span><span class="stat-label">Completed exchanges</span></div></div>
         <div class="stat-card"><span class="stat-icon" aria-hidden="true">◷</span><div><span class="stat-value">{{ pending_count }}</span><span class="stat-label">Awaiting approval</span></div></div>
+    </section>
+    <section class="panel panel-pad subsection">
+        <div class="section-heading">
+            <div><p class="eyebrow">Read-only oversight · waiting for a match</p><h2>Open exchange requests <span class="muted">({{ open_request_count }})</span></h2></div>
+        </div>
+        <p>These reciprocal exchange requests have not formed a proposal yet. Staged room transfers are reviewed separately.</p>
+        {% if open_requests %}
+            <ul class="request-list">
+                {% for exchange_request in open_requests %}
+                    <li class="request-item">
+                        <div>
+                            <strong>{{ exchange_request.requester.user.get_full_name|default:exchange_request.requester.user.username }}</strong>
+                            <span class="muted"> · {{ exchange_request.from_room.block.name }} {{ exchange_request.from_room.room_number }} wants</span>
+                            {% for preference in exchange_request.preferences.all %}
+                                <span>{{ preference.room.block.name }} {{ preference.room.room_number }}{% if not forloop.last %}, {% endif %}</span>
+                            {% endfor %}
+                            <br><span class="muted">Submitted {{ exchange_request.created_at|date:"M j, Y, g:i a" }} · Expires {{ exchange_request.expires_at|date:"M j, Y, g:i a" }}</span>
+                        </div>
+                        <span class="room-gender">Open</span>
+                    </li>
+                {% endfor %}
+            </ul>
+        {% else %}
+            <p class="empty-inline">There are no open exchange requests.</p>
+        {% endif %}
     </section>
     <section class="grid grid-2 subsection">
         <article class="panel panel-pad">
@@ -126,6 +191,9 @@
             <h2>Track fairness and participation</h2>
             <p>Use the analytics reports to review request volume, match rates, completion patterns, and warden decisions.</p>
             <a class="button button-quiet" href="{% url 'swaps:analytics' %}">View analytics</a>
+            {% if perms.swaps.review_roomtransferrequest %}
+                <a class="button button-quiet" href="{% url 'swaps:transfer_approval_queue' %}">Review room transfers</a>
+            {% endif %}
         </article>
     </section>
 {% endif %}

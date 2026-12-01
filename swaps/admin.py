@@ -13,10 +13,18 @@ from .models import (
 
 @admin.register(ExchangeRequest)
 class ExchangeRequestAdmin(admin.ModelAdmin):
-    list_display = ('id', 'requester', 'from_room', 'status', 'created_at', 'expires_at')
-    list_filter = ('status', 'created_at', 'from_room__block')
+    list_display = ('id', 'requester', 'request_type', 'from_room', 'status', 'created_at', 'expires_at')
+    list_filter = ('request_type', 'status', 'created_at', 'from_room__block')
     search_fields = ('requester__user__username', 'from_room__room_number')
-    readonly_fields = ('requester', 'from_room', 'reason', 'created_at', 'updated_at', 'expires_at')
+    readonly_fields = (
+        'requester',
+        'request_type',
+        'from_room',
+        'reason',
+        'created_at',
+        'updated_at',
+        'expires_at',
+    )
 
     def has_module_permission(self, request):
         return request.user.has_perm('swaps.view_exchangerequest')
@@ -38,7 +46,15 @@ class ProposalParticipantInline(admin.TabularInline):
     model = ProposalParticipant
     extra = 0
     can_delete = False
-    readonly_fields = ('exchange_request', 'student', 'from_room', 'to_room', 'response', 'responded_at')
+    readonly_fields = (
+        'exchange_request',
+        'student',
+        'from_room',
+        'to_room',
+        'response',
+        'decline_remarks',
+        'responded_at',
+    )
 
 
 @admin.register(ExchangeProposal)

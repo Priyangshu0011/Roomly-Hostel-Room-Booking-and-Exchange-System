@@ -6,10 +6,11 @@
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <meta name="theme-color" content="#f5f7fc">
     <meta name="description" content="Official hostel room exchanges with eligibility checks, shared consent, and auditable approvals.">
+    <meta name="csrf-token-url" content="{% url 'accounts:csrf_token' %}">
     <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 40 40'%3E%3Crect width='40' height='40' rx='12' fill='%23405de6'/%3E%3Cpath d='M11 30V10h9.5c5.2 0 8.5 2.7 8.5 7.2 0 3.1-1.6 5.3-4.4 6.4L30 30h-6l-4.6-5.8H16V30h-5zm5-10.5h4.2c2.2 0 3.5-1 3.5-2.8 0-1.7-1.3-2.7-3.5-2.7H16v5.5z' fill='white'/%3E%3C/svg%3E">
     <title>{% block title %}Roomly | Hostel room exchange{% endblock %}</title>
-    <link rel="stylesheet" href="{% static 'css/app.css' %}">
-    <script src="{% static 'js/app.js' %}" defer></script>
+    <link rel="stylesheet" href="{% static 'css/app.css' %}?v=2">
+    <script src="{% static 'js/app.js' %}?v=3" defer></script>
     {% block head %}{% endblock %}
 </head>
 <body>
@@ -26,13 +27,19 @@
             <ul class="nav-links" id="primary-nav">
                 {% if user.is_authenticated %}
                     <li><a href="{% url 'accounts:dashboard' %}">My dashboard</a></li>
-                    {% if not perms.swaps.review_exchangeproposal and not perms.swaps.view_exchangeanalytics and not perms.rooms.manage_room_inventory %}
+                    {% if not perms.swaps.review_exchangeproposal and not perms.swaps.review_roomtransferrequest and not perms.swaps.view_exchangeanalytics and not perms.rooms.manage_room_inventory %}
                         <li><a href="{% url 'rooms:room_list' %}">Find a room</a></li>
                         <li><a href="{% url 'swaps:list' %}">My exchanges</a></li>
                         <li><a href="{% url 'swaps:proposals' %}">Proposals</a></li>
                     {% endif %}
                     {% if perms.swaps.review_exchangeproposal %}
                         <li><a href="{% url 'swaps:approval_queue' %}">Approvals</a></li>
+                    {% endif %}
+                    {% if perms.swaps.review_roomtransferrequest %}
+                        <li><a href="{% url 'swaps:transfer_approval_queue' %}">Room transfer reviews</a></li>
+                    {% endif %}
+                    {% if perms.swaps.review_exchangeproposal or perms.swaps.review_roomtransferrequest or perms.swaps.view_approval or perms.swaps.view_transferrequestreview %}
+                        <li><a href="{% url 'swaps:decision_history' %}">Decision history</a></li>
                     {% endif %}
                     {% if perms.rooms.manage_room_inventory %}
                         <li><a href="{% url 'rooms:operations' %}">Operations</a></li>

@@ -69,6 +69,7 @@ def detect_exchange_cycles(requests, max_length=5, max_cycles=250, max_expansion
 def open_exchange_requests(now):
     return ExchangeRequest.objects.filter(
         status=ExchangeRequest.Status.OPEN,
+        request_type=ExchangeRequest.RequestType.EXCHANGE,
         expires_at__gt=now,
         requester__current_room=F('from_room'),
     ).select_related(

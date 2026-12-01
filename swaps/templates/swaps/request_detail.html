@@ -1,15 +1,16 @@
 {% extends 'base.html' %}
-{% block title %}Exchange request #{{ exchange_request.id }} | Roomly{% endblock %}
+{% block title %}Room request #{{ exchange_request.id }} | Roomly{% endblock %}
 {% block content %}
 <a href="{% url 'swaps:list' %}" class="back-link"><span aria-hidden="true">&larr;</span> My exchanges</a>
 <section class="page-intro">
     <p class="eyebrow">Request #{{ exchange_request.id }}</p>
-    <h1>Exchange request</h1>
+    <h1>Room request</h1>
     <p>Submitted {{ exchange_request.created_at|date:"M j, Y, g:i a" }} · expires {{ exchange_request.expires_at|date:"M j, Y, g:i a" }}</p>
 </section>
 <section class="panel panel-pad">
     <div class="detail-grid">
         <div class="detail-metric"><span>Current room</span><strong>{{ exchange_request.from_room.block.name }} · {{ exchange_request.from_room.room_number }}</strong></div>
+        <div class="detail-metric"><span>Workflow</span><strong>{{ exchange_request.get_request_type_display }}</strong></div>
         <div class="detail-metric"><span>Status</span><strong>{{ exchange_request.get_status_display }}</strong></div>
         <div class="detail-metric"><span>Request reason</span><strong>{{ exchange_request.reason|default:"Not provided" }}</strong></div>
     </div>
@@ -19,6 +20,44 @@
             <li class="request-item"><p><strong>{{ preference.room.block.name }} · Room {{ preference.room.room_number }}</strong><br><span class="muted">Preference {{ preference.priority }}</span></p><span class="room-gender">{{ preference.room.block.get_gender_restriction_display }}</span></li>
         {% empty %}<li class="empty-inline">No preferences saved.</li>{% endfor %}
     </ol>
+    {% if exchange_request.request_type == 'TRANSFER' %}
+        <h2 class="subsection">Approval history</h2>
+        <p>The destination block can review only after the source-block release is approved. Room allocation changes only after destination acceptance.</p>
+        <ol class="request-list">
+            {% for review in exchange_request.transfer_reviews.all %}
+                <li class="request-item">
+                    <p>
+                        <strong>{{ review.get_stage_display }} · {{ review.get_decision_display }}</strong><br>
+                        <span class="muted">{{ review.block.name }} · {{ review.approver.get_full_name|default:review.approver.username }} · {{ review.decided_at|date:"M j, Y, g:i a" }}</span>
+                        {% if review.destination_room %}<br><span class="muted">Accepted room: {{ review.destination_room.block.name }} · {{ review.destination_room.room_number }}</span>{% endif %}
+                        <br><span>{{ review.remarks }}</span>
+                    </p>
+                </li>
+            {% empty %}
+                <li class="empty-inline">No block decisions have been recorded yet.</li>
+            {% endfor %}
+        </ol>
+    {% else %}
+        <h2 class="subsection">Proposal and decision history</h2>
+        {% for participation in participations %}
+            <article class="request-item">
+                <p>
+                    <strong>Proposal #{{ participation.proposal_id }} · {{ participation.proposal.get_status_display }}</strong><br>
+                    <span class="muted">Your response: {{ participation.get_response_display }}{% if participation.responded_at %} · {{ participation.responded_at|date:"M j, Y, g:i a" }}{% endif %}</span>
+                    {% if participation.response == 'DECLINED' and participation.decline_remarks %}<br><span>Decline explanation: {{ participation.decline_remarks }}</span>{% endif %}
+                </p>
+                {% if participation.proposal.approval %}
+                    <p>
+                        <strong>Warden decision: {{ participation.proposal.approval.get_decision_display }}</strong><br>
+                        <span class="muted">{{ participation.proposal.approval.approver.get_full_name|default:participation.proposal.approval.approver.username }} · {{ participation.proposal.approval.decided_at|date:"M j, Y, g:i a" }}</span><br>
+                        {{ participation.proposal.approval.remarks }}
+                    </p>
+                {% endif %}
+            </article>
+        {% empty %}
+            <p class="empty-inline">This request has not been included in a proposal yet.</p>
+        {% endfor %}
+    {% endif %}
     {% if exchange_request.status == 'OPEN' %}
         <div class="button-row subsection">
             <a class="button" href="{% url 'swaps:edit' exchange_request.id %}">Edit request</a>

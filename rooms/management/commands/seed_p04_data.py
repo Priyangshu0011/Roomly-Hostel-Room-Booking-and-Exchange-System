@@ -96,17 +96,25 @@ class Command(BaseCommand):
             blocks[block_name] = block
 
             for index in range(1, 6):
+                room_number = f'{100 + index}'
+                capacity = {'104': 3, '105': 4}.get(
+                    room_number,
+                    1 if index % 3 else 2,
+                )
                 room, _ = Room.objects.get_or_create(
                     block=block,
-                    room_number=f'{100 + index}',
-                    defaults={'capacity': 1 if index % 3 else 2},
+                    room_number=room_number,
+                    defaults={'capacity': capacity},
                 )
-                room.capacity = 1 if index % 3 else 2
+                room.capacity = capacity
                 room.is_active = True
                 room.is_verified = True
                 if room.verified_at is None:
                     room.verified_at = timezone.now()
                 room.save()
+
+        Room.objects.filter(room_number='104').update(capacity=3)
+        Room.objects.filter(room_number='105').update(capacity=4)
 
         student_specs = (
             ('aarav', 'Aarav', 'Sharma', 'North House', '101', StudentProfile.Gender.MALE),

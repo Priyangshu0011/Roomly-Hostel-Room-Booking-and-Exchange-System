@@ -1,0 +1,90 @@
+{% extends 'base.html' %}
+{% block title %}Decision history | Roomly{% endblock %}
+{% block content %}
+<section class="page-intro">
+    <p class="eyebrow">Auditable review decisions</p>
+    <h1>Decision history</h1>
+    {% if global_reviewer %}
+        <p>Review decisions across the hostel. Decision remarks and timestamps are retained with each record.</p>
+    {% else %}
+        <p>Your recorded decisions. Only decisions made by your account are shown here.</p>
+    {% endif %}
+</section>
+
+<section class="panel panel-pad subsection">
+    <div class="section-heading">
+        <div><p class="eyebrow">Reciprocal exchanges</p><h2>Proposal decisions</h2></div>
+    </div>
+    {% if approvals %}
+        <ul class="request-list">
+            {% for approval in approvals %}
+                <li class="request-item">
+                    <div>
+                        <strong>Proposal #{{ approval.proposal_id }} · {{ approval.get_decision_display }}</strong>
+                        <br><span class="muted">{{ approval.approver.get_full_name|default:approval.approver.username }} · {{ approval.decided_at|date:"M j, Y, g:i a" }}</span>
+                        <p>{{ approval.remarks }}</p>
+                        <div class="table-wrap">
+                            <table class="data-table">
+                                <thead><tr><th>Student</th><th>From</th><th>To</th><th>Response</th><th>Decline explanation</th></tr></thead>
+                                <tbody>
+                                    {% for participant in approval.proposal.participants.all %}
+                                        <tr>
+                                            <td>{{ participant.student.user.get_full_name|default:participant.student.user.username }}</td>
+                                            <td>{{ participant.from_room.block.name }} · {{ participant.from_room.room_number }}</td>
+                                            <td>{{ participant.to_room.block.name }} · {{ participant.to_room.room_number }}</td>
+                                            <td>{{ participant.get_response_display }}{% if participant.responded_at %}<br><span class="muted">{{ participant.responded_at|date:"M j, Y, g:i a" }}</span>{% endif %}</td>
+                                            <td>{{ participant.decline_remarks|default:"—" }}</td>
+                                        </tr>
+                                    {% endfor %}
+                                </tbody>
+                            </table>
+                        </div>
+                    </div>
+                </li>
+            {% endfor %}
+        </ul>
+    {% else %}
+        <p class="empty-inline">No proposal decisions are available in your history.</p>
+    {% endif %}
+    {% if approvals.has_other_pages %}
+        <nav class="button-row subsection" aria-label="Proposal decision history pages">
+            {% if approvals.has_previous %}<a class="button button-quiet" href="?approval_page={{ approvals.previous_page_number }}&amp;transfer_page={{ transfer_reviews.number }}">Newer</a>{% endif %}
+            <span class="muted">Page {{ approvals.number }} of {{ approvals.paginator.num_pages }}</span>
+            {% if approvals.has_next %}<a class="button button-quiet" href="?approval_page={{ approvals.next_page_number }}&amp;transfer_page={{ transfer_reviews.number }}">Older</a>{% endif %}
+        </nav>
+    {% endif %}
+</section>
+
+<section class="panel panel-pad subsection">
+    <div class="section-heading">
+        <div><p class="eyebrow">Staged room transfers</p><h2>Block review decisions</h2></div>
+    </div>
+    {% if transfer_reviews %}
+        <ul class="request-list">
+            {% for review in transfer_reviews %}
+                <li class="request-item">
+                    <div>
+                        <strong>Request #{{ review.exchange_request_id }} · {{ review.get_stage_display }} · {{ review.get_decision_display }}</strong>
+                        <br><span class="muted">{{ review.block.name }} · {{ review.approver.get_full_name|default:review.approver.username }} · {{ review.decided_at|date:"M j, Y, g:i a" }}</span>
+                        <p>
+                            Student: {{ review.exchange_request.requester.user.get_full_name|default:review.exchange_request.requester.user.username }}<br>
+                            From: {{ review.exchange_request.from_room.block.name }} · {{ review.exchange_request.from_room.room_number }}
+                            {% if review.destination_room %}<br>Allocated to: {{ review.destination_room.block.name }} · {{ review.destination_room.room_number }}{% endif %}
+                        </p>
+                        <p>{{ review.remarks }}</p>
+                    </div>
+                </li>
+            {% endfor %}
+        </ul>
+    {% else %}
+        <p class="empty-inline">No block review decisions are available in your history.</p>
+    {% endif %}
+    {% if transfer_reviews.has_other_pages %}
+        <nav class="button-row subsection" aria-label="Block review history pages">
+            {% if transfer_reviews.has_previous %}<a class="button button-quiet" href="?approval_page={{ approvals.number }}&amp;transfer_page={{ transfer_reviews.previous_page_number }}">Newer</a>{% endif %}
+            <span class="muted">Page {{ transfer_reviews.number }} of {{ transfer_reviews.paginator.num_pages }}</span>
+            {% if transfer_reviews.has_next %}<a class="button button-quiet" href="?approval_page={{ approvals.number }}&amp;transfer_page={{ transfer_reviews.next_page_number }}">Older</a>{% endif %}
+        </nav>
+    {% endif %}
+</section>
+{% endblock %}

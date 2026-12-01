@@ -1,0 +1,84 @@
+{% extends 'base.html' %}
+
+{% block title %}Room transfer reviews | Roomly{% endblock %}
+
+{% block content %}
+<section class="page-intro">
+    <p class="eyebrow">Sequential block approval</p>
+    <h1>Room transfer reviews</h1>
+    <p>Moves to another block require source-block release followed by destination acceptance. A move to another room in the same block can be completed with one destination approval.</p>
+</section>
+
+{% for review in reviews %}
+    <article class="panel panel-pad subsection">
+        <div class="section-heading">
+            <div>
+                <p class="eyebrow">Request #{{ review.exchange_request.pk }} · {{ review.block.name }}</p>
+                <h2>
+                    {% if review.stage == 'RELEASE' %}
+                        Approve source-block release
+                    {% elif review.same_block_move %}
+                        Accept same-block move
+                    {% else %}
+                        Review destination acceptance
+                    {% endif %}
+                </h2>
+            </div>
+            <span class="badge badge-pending">Expires {{ review.exchange_request.expires_at|date:"M j, Y, g:i a" }}</span>
+        </div>
+        <div class="detail-grid">
+            <div class="detail-metric"><span>Student</span><strong>{{ review.exchange_request.requester.user.get_full_name|default:review.exchange_request.requester.user.username }}</strong></div>
+            <div class="detail-metric"><span>Current room</span><strong>{{ review.exchange_request.from_room.block.name }} · {{ review.exchange_request.from_room.room_number }}</strong></div>
+            <div class="detail-metric"><span>Request reason</span><strong>{{ review.exchange_request.reason|default:"Not provided" }}</strong></div>
+        </div>
+        <h3 class="subsection">Preferred rooms</h3>
+        <ul class="request-list">
+            {% for preference in review.exchange_request.preferences.all %}
+                <li class="request-item">
+                    <span>{{ preference.room.block.name }} · Room {{ preference.room.room_number }}</span>
+                    {% if review.stage == 'ACCEPTANCE' and preference.room.block_id == review.block.pk %}
+                        {% if preference.room in review.available_rooms %}
+                            <span class="room-gender">Available</span>
+                        {% else %}
+                            <span class="muted">Unavailable</span>
+                        {% endif %}
+                    {% endif %}
+                </li>
+            {% endfor %}
+        </ul>
+        <form method="post" action="{% url 'swaps:review_transfer' review.exchange_request.pk %}" class="form-stack subsection">
+            {% csrf_token %}
+            <input type="hidden" name="stage" value="{{ review.stage }}">
+            <input type="hidden" name="block_id" value="{{ review.block.pk }}">
+            {% if review.stage == 'ACCEPTANCE' %}
+                {% if review.available_rooms %}
+                    <div class="form-field">
+                        <label for="destination-{{ review.exchange_request.pk }}-{{ review.block.pk }}">Room to accept</label>
+                        <select class="field-control" id="destination-{{ review.exchange_request.pk }}-{{ review.block.pk }}" name="destination_room">
+                            {% for room in review.available_rooms %}
+                                <option value="{{ room.pk }}">{{ room.block.name }} · Room {{ room.room_number }}</option>
+                            {% endfor %}
+                        </select>
+                    </div>
+                {% else %}
+                    <p class="empty-inline">There are no preferred rooms with available capacity in this block. This block can decline; another preferred block may still review the request.</p>
+                {% endif %}
+            {% endif %}
+            <div class="form-field">
+                <label for="remarks-{{ review.exchange_request.pk }}-{{ review.block.pk }}">Decision remarks (required)</label>
+                <textarea class="field-control" id="remarks-{{ review.exchange_request.pk }}-{{ review.block.pk }}" name="remarks" rows="2" maxlength="1000" required></textarea>
+            </div>
+            <div class="button-row">
+                {% if review.stage == 'RELEASE' %}
+                    <button class="button" type="submit" name="decision" value="APPROVED">Approve release</button>
+                {% elif review.available_rooms %}
+                    <button class="button" type="submit" name="decision" value="APPROVED">{% if review.same_block_move %}Approve move and complete transfer{% else %}Accept student and complete transfer{% endif %}</button>
+                {% endif %}
+                <button class="button button-danger" type="submit" name="decision" value="REJECTED">Decline for this stage/block</button>
+            </div>
+        </form>
+    </article>
+{% empty %}
+    <div class="panel empty-state"><h2>No transfer reviews waiting</h2><p>Requests will appear here only when they are in a stage you are authorized to review.</p></div>
+{% endfor %}
+{% endblock %}
